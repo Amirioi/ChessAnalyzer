@@ -18,8 +18,9 @@ android {
         }
     }
 
-    // The Stockfish binary is shipped as libstockfish_engine.so and must be
-    // extracted to disk so it can be exec()'d from nativeLibraryDir.
+    // Required so the Stockfish binary (shipped as libstockfish_engine.so)
+    // is extracted to disk at install time and can be executed as a process
+    // from applicationInfo.nativeLibraryDir.
     packaging {
         jniLibs {
             useLegacyPackaging = true
@@ -29,7 +30,7 @@ android {
     buildTypes {
         release {
             isMinifyEnabled = false
-            // Sign release with the debug key so CI produces an installable APK.
+            // Sign with the debug key so the release APK is installable as-is.
             signingConfig = signingConfigs.getByName("debug")
         }
     }
@@ -38,7 +39,12 @@ android {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
+
     kotlinOptions {
         jvmTarget = "17"
     }
+}
+
+dependencies {
+    // Intentionally empty: the app is a plain WebView shell with no AndroidX deps.
 }

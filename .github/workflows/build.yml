@@ -2,7 +2,6 @@ name: Build APK
 
 on:
   push:
-    branches: [ main, master ]
   workflow_dispatch:
 
 jobs:
@@ -16,31 +15,32 @@ jobs:
         uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: '17'
+          java-version: "17"
 
-      - name: Download Stockfish 18 (android armv8)
+      - name: Download Stockfish (android armv8) into jniLibs
         run: |
-          set -e
-          mkdir -p app/src/main/jniLibs/arm64-v8a
+          set -euo pipefail
           URL="https://github.com/official-stockfish/Stockfish/releases/download/sf_18/stockfish-android-armv8.tar"
-          if ! curl -fL "$URL" -o stockfish.tar; then
-            echo "Pinned URL failed, falling back to the latest release asset"
+          echo "Trying $URL"
+          if ! curl -fL --retry 3 -o stockfish.tar "$URL"; then
+            echo "sf_18 asset not found, falling back to the latest release asset"
             URL=$(curl -fsSL https://api.github.com/repos/official-stockfish/Stockfish/releases/latest \
-              | jq -r '.assets[] | select(.name | test("android-armv8.*\\.tar$")) | .browser_download_url' \
-              | head -n1)
-            curl -fL "$URL" -o stockfish.tar
+              | jq -r '.assets[] | select(.name | test("android-armv8.*\\.tar$")) | .browser_download_url' | head -n1)
+            echo "Falling back to $URL"
+            curl -fL --retry 3 -o stockfish.tar "$URL"
           fi
-          mkdir -p sf-extract
-          tar -xf stockfish.tar -C sf-extract
-          BIN=$(find sf-extract -type f -name 'stockfish*' ! -name '*.txt' ! -name '*.md' | head -n1)
-          echo "Using engine binary: $BIN"
+          tar -xf stockfish.tar
+          BIN=$(find . -type f -name 'stockfish-android-armv8*' ! -name '*.tar' | head -n1)
+          echo "Found engine binary: $BIN"
+          mkdir -p app/src/main/jniLibs/arm64-v8a
           cp "$BIN" app/src/main/jniLibs/arm64-v8a/libstockfish_engine.so
           chmod +x app/src/main/jniLibs/arm64-v8a/libstockfish_engine.so
+          ls -la app/src/main/jniLibs/arm64-v8a/
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v3
         with:
-          gradle-version: '8.7'
+          gradle-version: "8.7"
 
       - name: Build debug + release APKs
         run: gradle assembleDebug assembleRelease --no-daemon
