@@ -1256,7 +1256,7 @@ function classifyAll(evals, bests){
 function updateReviewProgress(k, total){
   var pct = total ? Math.round(k / total * 100) : 0;
   $('reviewProgFill').style.width = pct + '%';
-  $('reviewProgText').textContent = pct + '% \u00B7 ' + k + ' of ' + total + ' moves analyzed \u00B7 ' + (total - k) + ' left';
+  $('reviewProgText').textContent = pct + '% \u00B7 ' + k + ' of ' + total + ' moves analyzed';
 }
 
 /* Average centipawn loss for one side (capped per move) */
@@ -1314,7 +1314,7 @@ function runReview(){
       bests.push(null);
       afterStep();
     } else {
-      analyzeOnce(fens[k], 16).then(function(r){
+      analyzeOnce(fens[k], G.settings.depth).then(function(r){
         evals.push(r.wcp);
         bests.push(r.best);
         afterStep();
