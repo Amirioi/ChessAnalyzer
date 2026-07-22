@@ -945,15 +945,11 @@ function doMove(m){
     if (next < G.main.length){
       if (G.main[next].uci === rec.uci){
         G.cur.idx = next;                        // same as the main line: just step forward
-      } else if (next === G.main.length - 1){    // diverging at the very last move: replace it, no variation
+      } else if (next === G.main.length - 1 && !G.review){ // diverging at the very last move of an unanalyzed game: replace it, no variation
         G.main.length = next;
         G.main.push(rec);
         for (var k2 = G.vars.length - 1; k2 >= 0; k2--){ // a var duplicating the new main move is redundant
           if (G.vars[k2].atPly === next && G.vars[k2].moves[0].uci === rec.uci) G.vars.splice(k2, 1);
-        }
-        if (G.review){                            // old last-move review data is stale now
-          G.review.classes[next] = null;
-          if (G.review.evals.length > next + 1) G.review.evals.length = next + 1;
         }
         G.cur.idx = next;
       } else {                                    // branch: open a variation, never truncate
