@@ -181,7 +181,7 @@ input[type=range]{width:120px;accent-color:var(--green)}
     <div id="settingsPop" class="hidden">
       <div class="set-row">
         <label>Engine depth <span class="sub">Live analysis</span></label>
-        <span><input type="range" id="depthSlider" min="12" max="22" step="1" value="20"> <span id="depthVal">20</span></span>
+        <span><input type="range" id="depthSlider" min="12" max="24" step="1" value="18"> <span id="depthVal">18</span></span>
       </div>
       <div class="set-row">
         <label>Engine lines <span class="sub">MultiPV</span></label>
@@ -192,6 +192,7 @@ input[type=range]{width:120px;accent-color:var(--green)}
         <input type="checkbox" id="liveSwitch" class="switch" checked>
       </div>
       <div class="set-row"><button id="flipBtn" class="set-btn">&#8645;&nbsp; Flip board</button></div>
+      <div class="set-row"><button id="newGameBtn" class="set-btn">&#10133;&nbsp; New game</button></div>
       <div class="set-row"><button id="importBtn" class="set-btn">&#128229;&nbsp; Import game</button></div>
     </div>
   </header>
@@ -241,7 +242,6 @@ input[type=range]{width:120px;accent-color:var(--green)}
     <div class="btnrow">
       <button class="btn primary" id="loadPgnBtn">Load PGN</button>
       <button class="btn primary" id="loadFenBtn">Load FEN</button>
-      <button class="btn ghost" id="newGameBtn">New game</button>
     </div>
   </div>
 </div>
@@ -834,7 +834,7 @@ var G = {
   flipped: false,
   reviewing: false,
   review: null,                // {evals[], classes[], accW, accB}
-  settings: { depth:20, multipv:1, live:true },
+  settings: { depth:18, multipv:1, live:true },
   sel: -1, selMoves: [],
   liveEval: 0,
   lastLines: []
@@ -945,6 +945,17 @@ function doMove(m){
     if (next < G.main.length){
       if (G.main[next].uci === rec.uci){
         G.cur.idx = next;                        // same as the main line: just step forward
+      } else if (next === G.main.length - 1){    // diverging at the very last move: replace it, no variation
+        G.main.length = next;
+        G.main.push(rec);
+        for (var k2 = G.vars.length - 1; k2 >= 0; k2--){ // a var duplicating the new main move is redundant
+          if (G.vars[k2].atPly === next && G.vars[k2].moves[0].uci === rec.uci) G.vars.splice(k2, 1);
+        }
+        if (G.review){                            // old last-move review data is stale now
+          G.review.classes[next] = null;
+          if (G.review.evals.length > next + 1) G.review.evals.length = next + 1;
+        }
+        G.cur.idx = next;
       } else {                                    // branch: open a variation, never truncate
         var v = null;
         for (var k = 0; k < G.vars.length; k++){
@@ -1483,7 +1494,7 @@ $('loadFenBtn').addEventListener('click', function(){
     closeImport();
   } catch (err) { $('importErr').textContent = 'Invalid FEN: ' + String(err.message || err); }
 });
-$('newGameBtn').addEventListener('click', function(){ resetGame(START_FEN, []); closeImport(); });
+$('newGameBtn').addEventListener('click', function(){ pop.classList.add('hidden'); resetGame(START_FEN, []); });
 
 /* Promotion modal - never auto-queen */
 function openPromo(from, to){
