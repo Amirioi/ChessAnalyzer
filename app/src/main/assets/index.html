@@ -150,6 +150,34 @@ input[type=range]{width:120px;accent-color:var(--green)}
 #sumTable .cnt{text-align:center;width:56px;font-weight:700;color:var(--dim)}
 #sumTable .cnt.hot{color:var(--text)}
 
+/* ---------- Play vs engine ---------- */
+body.playing #evalbar,body.playing #engineCard,body.playing #reviewBtn,body.playing #reviewProg{display:none}
+#playCard{display:flex;flex-direction:column;gap:10px}
+#playInfo{display:flex;align-items:center;gap:8px;font-size:13.5px;font-weight:700;flex-wrap:wrap}
+#playInfo .sub{color:var(--dim);font-weight:600;font-size:12px}
+#playResult{font-size:14px;font-weight:800;color:var(--yellow)}
+#playBtns{display:flex;gap:8px}
+#playBtns button{flex:1;padding:9px 6px;border-radius:8px;border:1px solid var(--border);background:var(--panel2);color:var(--text);font-size:12.5px;font-weight:800;box-shadow:inset 0 -2px 0 rgba(0,0,0,.2)}
+#playBtns button:active{background:var(--raise)}
+#playBtns button:disabled{opacity:.4}
+#eloVal{color:var(--green)}
+.modal .lab{display:block;font-size:11px;font-weight:800;letter-spacing:1px;color:var(--dim);margin-top:12px;margin-bottom:6px}
+.modal input[type=text]{width:100%;background:#1e1c1a;color:var(--text);border:1px solid var(--border);border-radius:8px;padding:10px;font-size:14px}
+#saveErr{color:var(--red);font-size:12.5px;font-weight:600;margin-top:8px;min-height:16px}
+
+/* ---------- Game library ---------- */
+#libList{max-height:min(340px,50dvh);overflow-y:auto}
+.librow{display:flex;align-items:center;gap:10px;padding:10px 2px;border-top:1px solid #3a3631;cursor:pointer}
+.librow:first-child{border-top:0}
+.librow .meta{flex:1;min-width:0}
+.librow .nm{font-size:14px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.librow .sub{font-size:11.5px;color:var(--dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:1px}
+.librow .tag{display:inline-block;background:var(--panel2);border:1px solid var(--border);border-radius:999px;padding:0 7px;font-size:10px;font-weight:700;color:var(--dim);margin-left:5px}
+.librow .revch{font-size:10px;font-weight:800;color:var(--green);border:1px solid rgba(129,182,76,.4);border-radius:999px;padding:2px 7px;flex:none}
+.librow .del{width:30px;height:30px;border-radius:8px;border:1px solid var(--border);background:var(--panel2);color:var(--red);font-size:14px;font-weight:800;flex:none}
+.librow .del:active{background:var(--raise)}
+#libEmpty{color:var(--dim);font-style:italic;font-size:13px;padding:8px 0}
+
 /* ---------- Modals ---------- */
 .overlay{position:fixed;inset:0;background:rgba(15,14,12,.68);display:flex;align-items:center;justify-content:center;z-index:100;padding:16px}
 .modal{background:var(--panel);border:1px solid var(--border);border-radius:14px;padding:18px;width:min(94vw,430px);box-shadow:0 18px 50px rgba(0,0,0,.6)}
@@ -194,6 +222,9 @@ input[type=range]{width:120px;accent-color:var(--green)}
       <div class="set-row"><button id="flipBtn" class="set-btn">&#8645;&nbsp; Flip board</button></div>
       <div class="set-row"><button id="newGameBtn" class="set-btn">&#10133;&nbsp; New game</button></div>
       <div class="set-row"><button id="importBtn" class="set-btn">&#128229;&nbsp; Import game</button></div>
+      <div class="set-row"><button id="playBtn" class="set-btn">&#9823;&nbsp; Play vs engine</button></div>
+      <div class="set-row"><button id="saveGameBtn" class="set-btn">&#128190;&nbsp; Save to library</button></div>
+      <div class="set-row"><button id="libraryBtn" class="set-btn">&#128218;&nbsp; Game library</button></div>
     </div>
   </header>
 
@@ -212,6 +243,16 @@ input[type=range]{width:120px;accent-color:var(--green)}
   </div>
 
   <div id="status"></div>
+
+  <section class="card hidden" id="playCard">
+    <div id="playInfo"></div>
+    <div id="playResult" class="hidden"></div>
+    <div id="playBtns">
+      <button id="takebackBtn">&#8617;&nbsp;Takeback</button>
+      <button id="resignBtn">&#127937;&nbsp;Resign</button>
+      <button id="endPlayBtn">&#128269;&nbsp;Analyze</button>
+    </div>
+  </section>
 
   <section class="card" id="engineCard">
     <div id="engineTop"><span id="bigEval">+0.0</span><span id="depthLabel">depth &#8211;</span></div>
@@ -243,6 +284,44 @@ input[type=range]{width:120px;accent-color:var(--green)}
       <button class="btn primary" id="loadPgnBtn">Load PGN</button>
       <button class="btn primary" id="loadFenBtn">Load FEN</button>
     </div>
+  </div>
+</div>
+
+<div id="playModal" class="overlay hidden">
+  <div class="modal">
+    <h3>Play vs engine</h3>
+    <span class="lab">YOUR COLOR</span>
+    <div><span class="seg" id="colorSeg"><button data-c="w" class="on">White</button><button data-c="b">Black</button><button data-c="r">Random</button></span></div>
+    <span class="lab">ENGINE STRENGTH &#183; <span id="eloVal">1500</span> ELO</span>
+    <input type="range" id="eloSlider" min="600" max="3000" step="100" value="1500" style="width:100%;accent-color:var(--green)">
+    <div class="btnrow">
+      <button class="btn ghost" id="playCancelBtn">Cancel</button>
+      <button class="btn primary" id="playStartBtn">Start game</button>
+    </div>
+  </div>
+</div>
+
+<div id="saveModal" class="overlay hidden">
+  <div class="modal">
+    <h3>Save to library</h3>
+    <span class="lab">NAME</span>
+    <input type="text" id="saveName" maxlength="60" placeholder="e.g. Opera Game" spellcheck="false">
+    <span class="lab">TAGS (COMMA SEPARATED)</span>
+    <input type="text" id="saveTags" maxlength="80" placeholder="e.g. italian, tactics" spellcheck="false">
+    <div id="saveErr"></div>
+    <div class="btnrow">
+      <button class="btn ghost" id="saveCancelBtn">Cancel</button>
+      <button class="btn primary" id="saveOkBtn">Save game</button>
+    </div>
+  </div>
+</div>
+
+<div id="libModal" class="overlay hidden">
+  <div class="modal">
+    <h3>Game library</h3>
+    <div id="libEmpty" class="hidden">No saved games yet. Use &#8220;Save to library&#8221; after analyzing a game.</div>
+    <div id="libList"></div>
+    <div class="btnrow"><button class="btn ghost" id="libCloseBtn">Close</button></div>
   </div>
 </div>
 
@@ -662,8 +741,10 @@ var Engine = {
   stopRequested: false,
   seq: 0,
   bootTimer: null,
+  curStrength: 0,      // Elo the engine is currently limited to (0 = full strength)
 
   init: function(){
+    this.curStrength = 0;
     var native = false;
     try { native = !!(window.NativeEngine && window.NativeEngine.isAvailable()); } catch (e) {}
     if (native){
@@ -695,6 +776,7 @@ var Engine = {
 
   restartAll: function(){
     this.ready = false;
+    this.curStrength = 0;
     this.active = null;
     this.pending = null;
     this.stopRequested = false;
@@ -711,6 +793,28 @@ var Engine = {
       this.send('uci');
     } else {
       this.loadWasm();
+    }
+  },
+
+  /* Limit or restore playing strength. `req.limitElo` > 0 requests limited play.
+     Uses UCI_LimitStrength + UCI_Elo (supported from 1320 Elo) and falls back to
+     Skill Level for weaker levels / older engine builds. */
+  applyStrength: function(req){
+    var elo = req.limitElo || 0;
+    if (elo === this.curStrength) return;
+    this.curStrength = elo;
+    if (elo){
+      var skill = Math.max(0, Math.min(20, Math.round((elo - 700) / 120)));
+      this.send('setoption name Skill Level value ' + skill);
+      if (elo >= 1320){
+        this.send('setoption name UCI_LimitStrength value true');
+        this.send('setoption name UCI_Elo value ' + Math.min(3190, elo));
+      } else {
+        this.send('setoption name UCI_LimitStrength value false');
+      }
+    } else {
+      this.send('setoption name UCI_LimitStrength value false');
+      this.send('setoption name Skill Level value 20');
     }
   },
 
@@ -747,9 +851,11 @@ var Engine = {
     req.infos = {};
     req.best = null;
     this.active = req;
+    this.applyStrength(req);
     this.send('setoption name MultiPV value ' + req.multipv);
     this.send('position fen ' + req.fen);
-    this.send('go depth ' + req.depth);
+    if (req.movetime) this.send('go movetime ' + req.movetime);
+    else this.send('go depth ' + req.depth);
   },
 
   onLine: function(line){
@@ -837,7 +943,9 @@ var G = {
   settings: { depth:18, multipv:1, live:true },
   sel: -1, selMoves: [],
   liveEval: 0,
-  lastLines: []
+  lastLines: [],
+  play: null,                  // { color, elo, thinking, over, result } while playing vs the engine
+  libId: null                  // library entry id this game was loaded from / saved to
 };
 var pos = new Chess(START_FEN);
 var pendingPromo = null;
@@ -915,6 +1023,7 @@ function renderBoardBadge(){
 function clearSel(){ G.sel = -1; G.selMoves = []; }
 
 function onCellTap(e){
+  if (G.play && !playerToMove()) return; // play mode: the human side moves, only at the end of the line
   if (pos.gameOver() && G.sel < 0){ /* still allow selecting nothing */ }
   var i = +e.currentTarget.dataset.cell, s = cellSq(i);
   var mv = null;
@@ -971,6 +1080,7 @@ function doMove(m){
     else { va.moves.length = G.cur.idx + 1; va.moves.push(rec); G.cur.idx = n2; }
   }
   positionChanged();
+  if (G.play) onPlayMoved();
 }
 
 function dropActiveVar(){
@@ -1011,6 +1121,7 @@ function positionChanged(){
   if (known !== null) updateEvalDisplays(known);
   if (G.review && !$('summaryCard').classList.contains('hidden')) drawGraph();
   updateReviewBtn();
+  if (G.play) renderPlayCard();
   requestLive();
 }
 function knownEvalForCursor(){
@@ -1147,6 +1258,13 @@ function onLiveInfo(sr){
 }
 
 function requestLive(){
+  if (G.play){                         // playing: no hints, no eval - that would be cheating
+    clearArrows();
+    $('engineLines').innerHTML = '';
+    $('engineIdle').classList.remove('hidden');
+    $('engineIdle').textContent = 'Playing vs engine';
+    return;
+  }
   if (!G.settings.live || G.reviewing || !Engine.ready){
     if (!G.settings.live) { $('engineLines').innerHTML=''; $('engineIdle').classList.remove('hidden'); $('engineIdle').textContent='Live analysis off'; }
     return;
@@ -1284,7 +1402,7 @@ function estimateElo(acpl){
 }
 
 function runReview(){
-  if (G.reviewing || !Engine.ready || !G.main.length) return;
+  if (G.reviewing || !Engine.ready || !G.main.length || (G.play && !G.play.over)) return;
   G.reviewing = true;
   Engine.cancel();
   updateReviewBtn();
@@ -1304,6 +1422,7 @@ function runReview(){
     if (k >= fens.length){
       var res = classifyAll(evals, bests);
       G.review = { evals: evals, classes: res.classes, accW: res.accW, accB: res.accB };
+      libCacheReview();                       // refresh the cached review on the saved library copy
       G.reviewing = false;
       $('reviewProg').classList.add('hidden');
       renderSummary();
@@ -1338,7 +1457,7 @@ function runReview(){
 
 function updateReviewBtn(){
   var b = $('reviewBtn');
-  b.disabled = G.reviewing || !G.main.length || !Engine.ready;
+  b.disabled = G.reviewing || !G.main.length || !Engine.ready || !!(G.play && !G.play.over);
   b.innerHTML = G.reviewing ? 'Reviewing\u2026' : '\u2605&nbsp; Review Game';
 }
 
@@ -1462,6 +1581,8 @@ function closeImport(){ $('importModal').classList.add('hidden'); }
 $('importModal').addEventListener('click', function(e){ if (e.target === this) closeImport(); });
 
 function resetGame(fen, moves){
+  if (G.play){ G.play = null; document.body.classList.remove('playing'); $('playCard').classList.add('hidden'); }
+  G.libId = null;
   G.startFen = fen;
   G.main = moves || [];
   G.vars = [];
@@ -1521,6 +1642,309 @@ function openPromo(from, to){
 function closePromo(){ pendingPromo = null; $('promoModal').classList.add('hidden'); }
 $('promoModal').addEventListener('click', function(e){ if (e.target === this) closePromo(); });
 
+/* ============================================================
+   Play vs engine
+   ============================================================ */
+function playerToMove(){
+  return !!G.play && !G.play.over && !G.play.thinking &&
+         G.cur.line === 'main' && G.cur.idx === G.main.length - 1 &&
+         pos.turn === G.play.color;
+}
+function moveTimeForElo(elo){ return elo <= 1200 ? 400 : (elo <= 2000 ? 700 : 1200); }
+
+function startPlay(color, elo){
+  if (color === 'r') color = Math.random() < 0.5 ? 'w' : 'b';
+  Engine.cancel();
+  resetGame(START_FEN, []);
+  G.play = { color: color, elo: elo, thinking: false, over: false, result: null };
+  G.flipped = color === 'b';
+  document.body.classList.add('playing');
+  $('playCard').classList.remove('hidden');
+  positionChanged();
+  if (pos.turn !== color) engineMove();
+}
+
+function endPlayMode(){
+  if (!G.play) return;
+  Engine.cancel();
+  G.play = null;
+  document.body.classList.remove('playing');
+  $('playCard').classList.add('hidden');
+  positionChanged();
+}
+
+function renderPlayCard(){
+  var p = G.play;
+  if (!p) return;
+  $('playInfo').innerHTML =
+    '<span>&#9823;</span><span>You are <b>' + (p.color === 'w' ? 'White' : 'Black') + '</b> vs Stockfish</span>' +
+    '<span class="sub">' + p.elo + ' Elo</span>' +
+    (p.thinking ? '<span class="sub">&#8987; thinking&#8230;</span>' : '');
+  var res = $('playResult');
+  if (p.result){ res.textContent = p.result; res.classList.remove('hidden'); }
+  else res.classList.add('hidden');
+  $('takebackBtn').disabled = p.thinking || !G.main.length;
+  $('resignBtn').disabled = p.over || p.thinking;
+}
+
+function finishPlay(){
+  var p = G.play;
+  if (!p) return;
+  p.over = true;
+  p.thinking = false;
+  var c = new Chess(G.main.length ? G.main[G.main.length - 1].fenAfter : G.startFen);
+  if (c.isCheckmate()) p.result = (c.turn === p.color ? 'You lost' : 'You won') + ' \u00B7 checkmate';
+  else p.result = 'Draw \u00B7 stalemate';
+  renderPlayCard();
+  updateReviewBtn();
+}
+
+function engineMove(){
+  var p = G.play;
+  if (!p || p.over || p.thinking || !Engine.ready) return;
+  dropActiveVar();
+  if (G.cur.line !== 'main' || G.cur.idx !== G.main.length - 1){
+    G.cur = { line:'main', idx: G.main.length - 1 };
+    positionChanged();
+  }
+  if (pos.gameOver()){ finishPlay(); return; }
+  p.thinking = true;
+  renderPlayCard();
+  var fen = pos.fen();
+  Engine.request({
+    fen: fen, depth: 99, movetime: moveTimeForElo(p.elo), multipv: 1,
+    limitElo: p.elo, onInfo: null,
+    onDone: function(sr){
+      if (G.play !== p || p.over) return;
+      p.thinking = false;
+      var endFen = G.main.length ? G.main[G.main.length - 1].fenAfter : G.startFen;
+      if (endFen !== fen){ renderPlayCard(); return; }   // takeback / new game while searching
+      if (G.cur.line !== 'main' || G.cur.idx !== G.main.length - 1){
+        dropActiveVar();
+        G.cur = { line:'main', idx: G.main.length - 1 };
+        positionChanged();
+      }
+      var m = sr.best ? pos.moveFromUci(sr.best) : null;
+      if (m) doMove(m);
+      else finishPlay();
+    }
+  });
+}
+
+function onPlayMoved(){
+  var p = G.play;
+  if (!p || p.over) return;
+  if (pos.gameOver()){ finishPlay(); return; }
+  if (G.cur.line === 'main' && G.cur.idx === G.main.length - 1 && pos.turn !== p.color) engineMove();
+  else renderPlayCard();
+}
+
+function takeback(){
+  var p = G.play;
+  if (!p || p.thinking || !G.main.length) return;
+  Engine.cancel();
+  dropActiveVar();
+  G.vars = [];
+  if (G.main[G.main.length - 1].color !== p.color) G.main.pop();
+  if (G.main.length && G.main[G.main.length - 1].color === p.color) G.main.pop();
+  G.review = null;
+  $('summaryCard').classList.add('hidden');
+  p.over = false;
+  p.result = null;
+  G.cur = { line:'main', idx: G.main.length - 1 };
+  positionChanged();
+  if (pos.turn !== p.color) engineMove();
+}
+
+var playColor = 'w';
+(function(){
+  var seg = $('colorSeg').querySelectorAll('button');
+  for (var i = 0; i < seg.length; i++){
+    seg[i].addEventListener('click', function(){
+      for (var j = 0; j < seg.length; j++) seg[j].classList.remove('on');
+      this.classList.add('on');
+      playColor = this.dataset.c;
+    });
+  }
+})();
+$('eloSlider').addEventListener('input', function(){ $('eloVal').textContent = this.value; });
+$('playBtn').addEventListener('click', function(){ pop.classList.add('hidden'); $('playModal').classList.remove('hidden'); });
+$('playCancelBtn').addEventListener('click', function(){ $('playModal').classList.add('hidden'); });
+$('playModal').addEventListener('click', function(e){ if (e.target === this) this.classList.add('hidden'); });
+$('playStartBtn').addEventListener('click', function(){
+  $('playModal').classList.add('hidden');
+  startPlay(playColor, +$('eloSlider').value);
+});
+$('takebackBtn').addEventListener('click', takeback);
+$('resignBtn').addEventListener('click', function(){
+  var p = G.play;
+  if (!p || p.over || p.thinking) return;
+  Engine.cancel();
+  p.over = true;
+  p.result = 'You resigned \u00B7 ' + (p.color === 'w' ? '0-1' : '1-0');
+  renderPlayCard();
+  updateReviewBtn();
+});
+$('endPlayBtn').addEventListener('click', endPlayMode);
+
+/* ============================================================
+   Saved game library (localStorage)
+   ============================================================ */
+var LIB_KEY = 'chessAnalyzerLibrary.v1';
+
+function libAll(){
+  try {
+    var arr = JSON.parse(localStorage.getItem(LIB_KEY) || '[]');
+    return Array.isArray(arr) ? arr : [];
+  } catch (e) { return []; }
+}
+function libWrite(list){
+  try { localStorage.setItem(LIB_KEY, JSON.stringify(list)); return true; }
+  catch (e) { return false; }
+}
+function gameResult(){
+  try {
+    var c = new Chess(G.main.length ? G.main[G.main.length - 1].fenAfter : G.startFen);
+    if (c.isCheckmate()) return c.turn === 'w' ? '0-1' : '1-0';
+    if (c.isStalemate()) return '\u00BD-\u00BD';
+  } catch (e) {}
+  return '*';
+}
+function reviewComplete(){
+  return !!(G.review && G.review.classes && G.review.classes.length === G.main.length && G.main.length);
+}
+function saveCurrentGame(name, tags){
+  var list = libAll(), entry = null;
+  if (G.libId){ for (var i = 0; i < list.length; i++) if (list[i].id === G.libId){ entry = list[i]; break; } }
+  if (!entry){
+    entry = { id: 'g' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6), date: new Date().toISOString() };
+    list.unshift(entry);
+  }
+  entry.name = name;
+  entry.tags = tags;
+  entry.result = gameResult();
+  entry.startFen = G.startFen;
+  entry.moves = G.main.map(function(r){ return r.uci; });
+  entry.review = reviewComplete() ? G.review : null;   // cached review: no re-analysis on reopen
+  if (libWrite(list)){ G.libId = entry.id; return true; }
+  return false;
+}
+/* After a review finishes, silently refresh the cached copy in the library. */
+function libCacheReview(){
+  if (!G.libId || !reviewComplete()) return;
+  var list = libAll();
+  for (var i = 0; i < list.length; i++){
+    if (list[i].id !== G.libId) continue;
+    var mv = G.main.map(function(r){ return r.uci; });
+    if (JSON.stringify(list[i].moves) === JSON.stringify(mv)){
+      list[i].review = G.review;
+      list[i].result = gameResult();
+      libWrite(list);
+    }
+    return;
+  }
+}
+function loadLibraryGame(id){
+  var list = libAll(), entry = null;
+  for (var i = 0; i < list.length; i++) if (list[i].id === id){ entry = list[i]; break; }
+  if (!entry) return;
+  var recs = [];
+  try {
+    var chess = new Chess(entry.startFen);
+    for (var k = 0; k < (entry.moves || []).length; k++){
+      var m = chess.moveFromUci(entry.moves[k]);
+      if (!m) throw new Error('bad move');
+      var rec = recordOf(chess, m);
+      chess.applyMove(m);
+      recs.push(rec);
+    }
+  } catch (e) { return; }
+  resetGame(entry.startFen, recs);
+  G.libId = entry.id;
+  if (entry.review && entry.review.classes && entry.review.classes.length === recs.length && recs.length){
+    G.review = entry.review;                            // reuse the cached review - no re-analysis
+    renderSummary();
+    renderStrip();
+    renderBoard();
+  }
+  G.cur = { line:'main', idx: recs.length - 1 };
+  positionChanged();
+}
+function deleteLibraryGame(id){
+  libWrite(libAll().filter(function(g){ return g.id !== id; }));
+  if (G.libId === id) G.libId = null;
+  renderLibrary();
+}
+function fmtDate(iso){
+  try { return new Date(iso).toLocaleDateString(undefined, { day:'numeric', month:'short', year:'numeric' }); }
+  catch (e) { return ''; }
+}
+function escHtml(s){
+  return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+}
+function defaultGameName(){
+  var head = [];
+  for (var i = 0; i < Math.min(2, G.main.length); i++) head.push(G.main[i].san);
+  return (head.length ? head.join(' ') + '\u2026' : 'Position') + ' \u00B7 ' + fmtDate(new Date().toISOString());
+}
+function renderLibrary(){
+  var list = libAll(), box = $('libList'), html = '';
+  for (var i = 0; i < list.length; i++){
+    var g = list[i], tags = '';
+    for (var t = 0; t < (g.tags || []).length && t < 3; t++) tags += '<span class="tag">' + escHtml(g.tags[t]) + '</span>';
+    html += '<div class="librow" data-id="' + g.id + '">' +
+      '<div class="meta"><div class="nm">' + escHtml(g.name || 'Untitled') + '</div>' +
+      '<div class="sub">' + fmtDate(g.date) + ' \u00B7 ' + escHtml(g.result || '*') + ' \u00B7 ' +
+      (function(n){ return n + (n === 1 ? ' move' : ' moves'); })(Math.ceil((g.moves || []).length / 2)) + tags + '</div></div>' +
+      (g.review ? '<span class="revch">Reviewed</span>' : '') +
+      '<button class="del" data-id="' + g.id + '" aria-label="Delete game">&#10005;</button></div>';
+  }
+  box.innerHTML = html;
+  $('libEmpty').classList.toggle('hidden', !!html);
+  var rows = box.querySelectorAll('.librow');
+  for (var r = 0; r < rows.length; r++){
+    rows[r].addEventListener('click', function(e){
+      if (e.target.classList.contains('del')) return;
+      $('libModal').classList.add('hidden');
+      loadLibraryGame(this.dataset.id);
+    });
+  }
+  var dels = box.querySelectorAll('.del');
+  for (var d = 0; d < dels.length; d++){
+    dels[d].addEventListener('click', function(e){ e.stopPropagation(); deleteLibraryGame(this.dataset.id); });
+  }
+}
+
+$('libraryBtn').addEventListener('click', function(){
+  pop.classList.add('hidden');
+  renderLibrary();
+  $('libModal').classList.remove('hidden');
+});
+$('libCloseBtn').addEventListener('click', function(){ $('libModal').classList.add('hidden'); });
+$('libModal').addEventListener('click', function(e){ if (e.target === this) this.classList.add('hidden'); });
+
+$('saveGameBtn').addEventListener('click', function(){
+  pop.classList.add('hidden');
+  $('saveErr').textContent = '';
+  var entry = null;
+  if (G.libId){
+    var l = libAll();
+    for (var i = 0; i < l.length; i++) if (l[i].id === G.libId){ entry = l[i]; break; }
+  }
+  $('saveName').value = entry ? entry.name : defaultGameName();
+  $('saveTags').value = entry && entry.tags ? entry.tags.join(', ') : '';
+  $('saveModal').classList.remove('hidden');
+  $('saveName').focus();
+});
+$('saveCancelBtn').addEventListener('click', function(){ $('saveModal').classList.add('hidden'); });
+$('saveModal').addEventListener('click', function(e){ if (e.target === this) this.classList.add('hidden'); });
+$('saveOkBtn').addEventListener('click', function(){
+  var name = $('saveName').value.trim() || defaultGameName();
+  var tags = $('saveTags').value.split(',').map(function(s){ return s.trim(); }).filter(Boolean).slice(0, 8);
+  if (saveCurrentGame(name, tags)) $('saveModal').classList.add('hidden');
+  else $('saveErr').textContent = 'Could not save (storage unavailable or full).';
+});
+
 /* Strip + review buttons */
 $('stripPrev').addEventListener('click', function(){ nav(-1); });
 $('stripNext').addEventListener('click', function(){ nav(1); });
@@ -1530,7 +1954,7 @@ $('reviewBtn').addEventListener('click', runReview);
 document.addEventListener('keydown', function(e){
   var tag = (e.target && e.target.tagName) || '';
   if (tag === 'TEXTAREA' || tag === 'INPUT'){
-    if (e.key === 'Escape'){ closeImport(); pop.classList.add('hidden'); }
+    if (e.key === 'Escape'){ closeImport(); $('saveModal').classList.add('hidden'); pop.classList.add('hidden'); }
     return;
   }
   switch (e.key){
@@ -1542,6 +1966,9 @@ document.addEventListener('keydown', function(e){
     case 'Escape':
       if (!$('promoModal').classList.contains('hidden')) closePromo();
       else if (!$('importModal').classList.contains('hidden')) closeImport();
+      else if (!$('playModal').classList.contains('hidden')) $('playModal').classList.add('hidden');
+      else if (!$('saveModal').classList.contains('hidden')) $('saveModal').classList.add('hidden');
+      else if (!$('libModal').classList.contains('hidden')) $('libModal').classList.add('hidden');
       else pop.classList.add('hidden');
       break;
   }
@@ -1552,9 +1979,13 @@ window.addEventListener('resize', function(){ drawGraph(); });
 /* Engine lifecycle hooks */
 function onEngineReady(wasReady){
   updateReviewBtn();
+  if (G.play && !G.play.over && !G.play.thinking && pos.turn !== G.play.color){ engineMove(); return; }
   if (!wasReady) requestLive();
 }
-function onEngineDown(){ updateReviewBtn(); }
+function onEngineDown(){
+  if (G.play){ G.play.thinking = false; renderPlayCard(); }
+  updateReviewBtn();
+}
 
 /* ---------- Boot ---------- */
 renderBoard();

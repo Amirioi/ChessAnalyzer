@@ -57,3 +57,10 @@ Android 8.0+).
 - Variations: exploring alternative moves never truncates the game; branches
   render inline in parentheses in the move strip.
 - PGN / FEN import, promotion picker, keyboard navigation, board flipping.
+- **Play vs. engine**: pick your color (White / Black / Random) and a strength
+  level (600-3000 Elo) set via `UCI_LimitStrength` + `UCI_Elo`, with a
+  `Skill Level` fallback for the weakest levels. Takebacks and resign are
+  supported, and live analysis / arrows are hidden while a game is in progress.
+- **Game library**: save games to `localStorage` with name, tags, date and
+  result. Review results are cached with the game, so re-opening a saved game
+  restores the full Game Review instantly without re-analyzing.
