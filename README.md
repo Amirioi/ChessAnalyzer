@@ -3,7 +3,7 @@
 A fully offline chess game analyzer for Android with a chess.com-style Game Review
 look and feel. A single-Activity Kotlin WebView shell loads a self-contained
 `index.html` (chess rules library + UI + app logic, zero runtime network use) and
-talks to a bundled **Stockfish 18** binary over UCI.
+talks to a bundled **Stockfish 19** binary over UCI.
 
 ## How it works
 
@@ -26,7 +26,7 @@ talks to a bundled **Stockfish 18** binary over UCI.
 
 Push this repository to GitHub. The workflow in `.github/workflows/build.yml`:
 
-1. Downloads the official `stockfish-android-armv8` release tar,
+1. Downloads the Stockfish 19 Android arm64 universal archive and verifies its SHA-256 digest,
 2. extracts the binary into `app/src/main/jniLibs/arm64-v8a/libstockfish_engine.so`,
 3. builds `assembleDebug` + `assembleRelease` (JDK 17, Gradle 8.7),
 4. uploads both APKs as workflow artifacts (`chess-analyzer-debug` / `-release`).
@@ -36,9 +36,8 @@ Android 8.0+).
 
 ## Building locally
 
-1. Download the Stockfish android-armv8 tar from the
-   [official releases](https://github.com/official-stockfish/Stockfish/releases)
-   and copy the binary to
+1. Download the [Stockfish 19 Android arm64 archive](https://github.com/official-stockfish/Stockfish/releases/download/sf_19/stockfish-android-arm64-universal.tar.gz)
+   and copy the extracted `stockfish/stockfish-android-arm64-universal` binary to
    `app/src/main/jniLibs/arm64-v8a/libstockfish_engine.so`.
 2. With JDK 17 and the Android SDK (compileSdk 34) installed:
 
@@ -49,7 +48,7 @@ Android 8.0+).
 
 ## App features
 
-- Live Stockfish analysis (depth 16-22, MultiPV 1-3) with eval bar, engine lines
+- Live Stockfish analysis (depth 12-24, MultiPV 1-3) with eval bar, engine lines
   and best-move arrows.
 - One-tap **Game Review**: per-move classification (Brilliant / Great / Best /
   Good / Book / Inaccuracy / Mistake / Blunder), chess.com-style accuracy for
@@ -64,3 +63,28 @@ Android 8.0+).
 - **Game library**: save games to `localStorage` with name, tags, date and
   result. Review results are cached with the game, so re-opening a saved game
   restores the full Game Review instantly without re-analyzing.
+
+## Game Review and estimated Elo
+
+Review compares the two leading moves at the selected depth and uses the next
+position's evaluation for other moves. Searching two lines takes longer. A drop
+of 5, 10 or 20 percentage points in the mover's estimated winning chances marks
+an inaccuracy, mistake or blunder. Great and Brilliant require a clear gap over
+the second choice. Brilliant also requires a legal, unfavorable material exchange.
+Book moves follow common lines from the [Lichess openings database](https://github.com/lichess-org/chess-openings).
+Run **Review Game** once on games saved with the previous scoring system to refresh the cache.
+
+The offline rating model uses move quality, position balance, sample size,
+opening play and the PGN time control when available. It ignores player rating
+tags. Each side needs at least eight decisions after filtering out book moves,
+forced replies and routine play in decided positions.
+
+The coefficients were fitted on 16,658 player performances from January 2025
+and tested on 7,231 from March 2025 using annotated games from the
+[Lichess open database](https://database.lichess.org/). On the March sample,
+mean absolute error fell from 478 to 290 Lichess points compared with the
+previous centipawn-loss formula. In a separate Stockfish 19 depth-12 replay
+of 150 games from that sample, the two formulas averaged 495 and 306 points
+of error across 280 eligible players. Individual estimates can vary substantially.
+
+Run the review regression tests with `node --test tests/review.test.cjs`.
