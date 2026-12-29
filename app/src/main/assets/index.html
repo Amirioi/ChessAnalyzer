@@ -137,6 +137,7 @@ input[type=range]{width:120px;accent-color:var(--green)}
 #summaryCard h2{font-size:12px;letter-spacing:2.5px;color:var(--dim);font-weight:800;margin-bottom:10px}
 .accrow{display:flex;gap:10px}
 .accbox .elo{margin-top:4px;font-size:12px;font-weight:800;color:var(--text)}
+#eloNote{margin-top:8px;font-size:11.5px;line-height:1.4;text-align:center;color:var(--dim)}
 .accbox{flex:1;background:var(--panel2);border:1px solid var(--border);border-radius:10px;padding:9px 12px;text-align:center}
 .accbox .who{font-size:11px;font-weight:700;color:var(--dim);letter-spacing:1px}
 .accbox .val{font-size:23px;font-weight:800}
@@ -208,7 +209,7 @@ body.playing #evalbar,body.playing #engineCard,body.playing #reviewBtn,body.play
 
     <div id="settingsPop" class="hidden">
       <div class="set-row">
-        <label>Engine depth <span class="sub">Live analysis</span></label>
+        <label>Engine depth <span class="sub">Live and review</span></label>
         <span><input type="range" id="depthSlider" min="12" max="24" step="1" value="18"> <span id="depthVal">18</span></span>
       </div>
       <div class="set-row">
@@ -269,6 +270,7 @@ body.playing #evalbar,body.playing #engineCard,body.playing #reviewBtn,body.play
       <div class="accbox white"><div class="who">WHITE</div><div class="val" id="accW">&#8211;</div><div class="cap">Accuracy</div><div class="elo" id="eloW">&#8211;</div></div>
       <div class="accbox black"><div class="who">BLACK</div><div class="val" id="accB">&#8211;</div><div class="cap">Accuracy</div><div class="elo" id="eloB">&#8211;</div></div>
     </div>
+    <div id="eloNote"></div>
     <canvas id="evalGraph"></canvas>
     <table id="sumTable"></table>
   </section>
@@ -440,17 +442,6 @@ Chess.prototype.attacked = function(byColor, sq){
     if (p && p.color === byColor && this.pieceAttacks(s, sq, p)) return true;
   }
   return false;
-};
-
-/* All squares of `byColor` pieces currently attacking `sq` (used for sac detection). */
-Chess.prototype.attackers = function(byColor, sq){
-  var out = [];
-  for (var s = 0; s < 128; s++){
-    if (s & 0x88){ s += 7; continue; }
-    var p = this.board[s];
-    if (p && p.color === byColor && this.pieceAttacks(s, sq, p)) out.push({ sq:s, type:p.type });
-  }
-  return out;
 };
 
 Chess.prototype.inCheck = function(color){
@@ -658,10 +649,42 @@ function recordOf(chess, m){
   return rec;
 }
 
+/* Stockfish 19 exits on invalid positions. Check external starting positions
+   before sending them to either live analysis or review. */
+function importPosition(fen){
+  var board = new Chess(fen);
+  var pieces = { w: {p:0,n:0,b:0,r:0,q:0,k:0}, b: {p:0,n:0,b:0,r:0,q:0,k:0} };
+  board.board.forEach(function(piece, square){
+    if (!piece) return;
+    if (piece.type === 'p' && (square < 8 || square >= 112)) throw new Error('Pawn on first or last rank');
+    pieces[piece.color][piece.type]++;
+  });
+  ['w','b'].forEach(function(color){
+    var side = pieces[color];
+    var promotions = Math.max(0, side.q - 1) + Math.max(0, side.r - 2)
+      + Math.max(0, side.b - 2) + Math.max(0, side.n - 2);
+    if (side.k !== 1 || side.p + promotions > 8) throw new Error('Invalid piece counts');
+  });
+  if (board.inCheck(board.turn === 'w' ? 'b' : 'w')) throw new Error('Side that just moved is in check');
+  if (!Number.isInteger(board.halfmove) || board.halfmove < 0 || board.halfmove > 32767 ||
+      !Number.isInteger(board.fullmove) || board.fullmove < 1 || board.fullmove > 100000)
+    throw new Error('Invalid FEN move counters');
+  if (board.ep >= 0){
+    var step = board.turn === 'w' ? 16 : -16;
+    var pawn = board.board[board.ep - step];
+    if ((board.ep & 0x88) || (board.ep >> 4) !== (board.turn === 'w' ? 5 : 2) ||
+        !pawn || pawn.type !== 'p' || pawn.color === board.turn || board.board[board.ep] || board.board[board.ep + step])
+      throw new Error('Invalid en passant target');
+  }
+  return board;
+}
+
 /* PGN replay: headers/comments/NAGs/variations stripped, main line applied. */
 function parsePgn(text){
   var src = String(text).replace(/\r/g, '');
   var startFen = START_FEN;
+  var clock = src.match(/^\s*\[TimeControl\s+"(\d+)(?:\+(\d+))?"\s*\]/m);
+  var timeControl = clock ? Number(clock[1]) + 40 * Number(clock[2] || 0) : null;
   var fenTag = src.match(/\[\s*FEN\s+"([^"]+)"\s*\]/);
   if (fenTag) startFen = fenTag[1];
   src = src.replace(/\[[^\]]*\]/g, ' ');       // headers
@@ -676,7 +699,8 @@ function parsePgn(text){
   }
   out = out.replace(/\$\d+/g, ' ');
   var tokens = out.split(/\s+/).filter(Boolean);
-  var chess = new Chess(startFen);
+  var chess = importPosition(startFen);
+  startFen = chess.fen();
   var moves = [];
   for (var t = 0; t < tokens.length; t++){
     var tok = tokens[t];
@@ -690,7 +714,7 @@ function parsePgn(text){
     moves.push(rec);
   }
   if (!moves.length && !fenTag) throw new Error('No moves found in PGN');
-  return { startFen: startFen, moves: moves };
+  return { startFen: startFen, moves: moves, timeControl: timeControl };
 }
 
 /* ============================================================
@@ -734,6 +758,7 @@ function setChip(state, text, withRetry){
 
 var Engine = {
   kind: 'none',        // 'native' | 'wasm' | 'none'
+  name: 'Stockfish',
   ready: false,
   worker: null,
   active: null,        // running search request
@@ -768,7 +793,7 @@ var Engine = {
         var blob = new Blob([code], { type: 'application/javascript' });
         self.worker = new Worker(URL.createObjectURL(blob));
         self.worker.onmessage = function(e){ self.onLine(String(e.data)); };
-        self.worker.onerror = function(){ self.ready = false; setChip('off', 'Engine offline', true); };
+        self.worker.onerror = function(){ self.onLine('__engine_exited__'); };
         self.send('uci');
       })
       .catch(function(){ setChip('off', 'Engine offline', true); });
@@ -853,7 +878,7 @@ var Engine = {
     this.active = req;
     this.applyStrength(req);
     this.send('setoption name MultiPV value ' + req.multipv);
-    this.send('position fen ' + req.fen);
+    this.send('position fen ' + (req.position || req.fen));
     if (req.movetime) this.send('go movetime ' + req.movetime);
     else this.send('go depth ' + req.depth);
   },
@@ -862,17 +887,24 @@ var Engine = {
     if (line === '__engine_exited__'){
       this.ready = false;
       this.active = null;
+      this.pending = null;
+      this.stopRequested = false;
       setChip('off', 'Engine offline', true);
       if (typeof onEngineDown === 'function') onEngineDown();
+      return;
+    }
+    if (line.indexOf('id name ') === 0){
+      var name = /^id name (Stockfish(?: [0-9.]+)?)/.exec(line);
+      this.name = name ? name[1] : 'Stockfish';
       return;
     }
     if (line.indexOf('uciok') === 0){
       clearTimeout(this.bootTimer);
       var wasReady = this.ready;
       this.ready = true;
-      setChip('ok', this.kind === 'native' ? 'Stockfish 18' : 'Stockfish \u00B7 web');
+      setChip('ok', this.kind === 'native' ? this.name : 'Stockfish \u00B7 web');
       if (typeof onEngineReady === 'function') onEngineReady(wasReady);
-      this.pump();
+      if (!this.active) this.pump();
       return;
     }
     if (line.indexOf('bestmove') === 0){
@@ -933,13 +965,14 @@ var ARROW_OPS = [0.85, 0.6, 0.45];
 
 var G = {
   startFen: START_FEN,
+  timeControl: null,           // PGN base seconds + 40 increments, if known
   main: [],                    // main line move records (never truncated)
   vars: [],                    // [{atPly, moves:[rec]}] - atPly = index of the main move it replaces
   activeVar: null,
   cur: { line:'main', idx:-1 },// idx of the last played move on the current line (-1 = start)
   flipped: false,
-  reviewing: false,
-  review: null,                // {evals[], classes[], accW, accB}
+  reviewing: null,             // active review session
+  review: null,                // cached scores, move grades and player estimates
   settings: { depth:18, multipv:1, live:true },
   sel: -1, selMoves: [],
   liveEval: 0,
@@ -1055,6 +1088,7 @@ function doMove(m){
       if (G.main[next].uci === rec.uci){
         G.cur.idx = next;                        // same as the main line: just step forward
       } else if (next === G.main.length - 1 && !G.review){ // diverging at the very last move of an unanalyzed game: replace it, no variation
+        invalidateReview();
         G.main.length = next;
         G.main.push(rec);
         for (var k2 = G.vars.length - 1; k2 >= 0; k2--){ // a var duplicating the new main move is redundant
@@ -1071,6 +1105,7 @@ function doMove(m){
         G.cur = { line:'var', idx:0 };
       }
     } else {
+      invalidateReview();
       G.main.push(rec);
       G.cur.idx = next;
     }
@@ -1316,148 +1351,301 @@ function clearArrows(){ $('arrows').innerHTML = ''; }
 /* ============================================================
    Game review
    ============================================================ */
-function analyzeOnce(fen, depth){
+var REVIEW_VERSION = 2;
+
+// Common main lines from the CC0 Lichess openings and January 2025 game databases.
+// Match complete SAN prefixes from the standard start, including captures and castling.
+var BOOK = new Set();
+[
+  'Nc3 Nf6', 'Nc3 d5', 'Nc3 e5', 'Nf3 Nc6', 'Nf3 Nf6 c4', 'Nf3 Nf6 e3', 'Nf3 Nf6 g3 g6 Bg2 Bg7 O-O',
+  'Nf3 b6', 'Nf3 c5 c4', 'Nf3 c5 d4', 'Nf3 c6', 'Nf3 d5 b3', 'Nf3 d5 c4 dxc4', 'Nf3 d5 d4 Nf6',
+  'Nf3 d5 e3', 'Nf3 d5 g3 Nf6 Bg2', 'Nf3 d6 d4', 'Nf3 e6', 'Nf3 f5', 'Nf3 g6 d4 Bg7', 'b3 Nf6 Bb2 g6',
+  'b3 b6', 'b3 c5', 'b3 d5', 'b3 e5 Bb2 Nc6 e3', 'b4 d5 Bb2', 'b4 e5 Bb2', 'c3', 'c4 Nf6 Nc3 e6',
+  'c4 Nf6 Nc3 g6', 'c4 Nf6 d4', 'c4 Nf6 g3', 'c4 c5 Nc3 Nc6', 'c4 c5 g3', 'c4 c6',
+  'c4 d5 cxd5 Qxd5 Nc3', 'c4 e5 Nc3 Nc6 g3', 'c4 e5 Nc3 Nf6 g3', 'c4 e5 e3', 'c4 e5 g3 Nf6',
+  'c4 e6 Nc3', 'c4 f5', 'c4 g6 Nc3 Bg7', 'd3 c5', 'd3 e5', 'd3 g6', 'd4 Nc6 c4', 'd4 Nf6 Bf4',
+  'd4 Nf6 Bg5', 'd4 Nf6 Nc3 d5', 'd4 Nf6 Nf3 c5', 'd4 Nf6 Nf3 d5', 'd4 Nf6 Nf3 d6', 'd4 Nf6 Nf3 e6 e3',
+  'd4 Nf6 Nf3 g6 Bf4 Bg7', 'd4 Nf6 Nf3 g6 Bg5 Bg7', 'd4 Nf6 Nf3 g6 c4', 'd4 Nf6 Nf3 g6 e3',
+  'd4 Nf6 c4 c5 d5 b5', 'd4 Nf6 c4 d6 Nc3', 'd4 Nf6 c4 e5 dxe5 Ng4', 'd4 Nf6 c4 e6 Nc3 Bb4',
+  'd4 Nf6 c4 e6 Nc3 d5', 'd4 Nf6 c4 e6 Nf3', 'd4 Nf6 c4 g6 Nc3 Bg7 Nf3', 'd4 Nf6 c4 g6 Nc3 Bg7 e4 d6',
+  'd4 Nf6 c4 g6 Nc3 d5', 'd4 Nf6 c4 g6 Nf3 Bg7', 'd4 b6 c4 Bb7 Nc3', 'd4 c5 Nf3 cxd4', 'd4 c5 c4 cxd4',
+  'd4 c5 d5 Nf6', 'd4 c5 d5 d6', 'd4 c5 dxc5', 'd4 c6 Nf3', 'd4 c6 c4', 'd4 d5 Bf4 c5', 'd4 d5 Bg5',
+  'd4 d5 Nc3 Bf5', 'd4 d5 Nc3 Nf6 Bf4', 'd4 d5 Nc3 e6 Bf4', 'd4 d5 Nf3 Bf5', 'd4 d5 Nf3 Nc6',
+  'd4 d5 Nf3 Nf6 Bf4', 'd4 d5 Nf3 Nf6 Bg5', 'd4 d5 Nf3 Nf6 c4', 'd4 d5 Nf3 Nf6 e3', 'd4 d5 Nf3 Nf6 g3',
+  'd4 d5 Nf3 c5', 'd4 d5 Nf3 c6', 'd4 d5 Nf3 e6 Bf4', 'd4 d5 c4 Bf5 Nc3', 'd4 d5 c4 Nc6 Nc3',
+  'd4 d5 c4 Nf6 cxd5', 'd4 d5 c4 c5', 'd4 d5 c4 c6 Nc3 Nf6 Nf3', 'd4 d5 c4 c6 Nf3 Nf6',
+  'd4 d5 c4 c6 cxd5 cxd5', 'd4 d5 c4 dxc4 Nf3', 'd4 d5 c4 dxc4 e3', 'd4 d5 c4 dxc4 e4',
+  'd4 d5 c4 e5 dxe5', 'd4 d5 c4 e6 Nc3 Nf6 Bg5', 'd4 d5 c4 e6 Nc3 Nf6 Nf3', 'd4 d5 c4 e6 Nc3 c6',
+  'd4 d5 c4 e6 Nf3 Nf6', 'd4 d5 e3 Nf6 Bd3', 'd4 d5 e4 dxe4 Nc3', 'd4 d5 f4', 'd4 d6 Nf3', 'd4 d6 c4',
+  'd4 e5 Nf3 e4', 'd4 e5 d5', 'd4 e5 dxe5 Nc6 Nf3 Qe7', 'd4 e5 dxe5 d6', 'd4 e5 dxe5 f6', 'd4 e5 e3',
+  'd4 e6 c4 Nf6', 'd4 e6 c4 c5', 'd4 e6 e4', 'd4 f5 Bf4', 'd4 f5 Nf3 Nf6', 'd4 f5 c4 Nf6 Nc3',
+  'd4 g6 Nc3 Bg7', 'd4 g6 Nf3 Bg7', 'd4 g6 c4 Bg7 Nc3 d6', 'd4 g6 e4 Bg7', 'e3 e5', 'e4 Nc6 Nc3',
+  'e4 Nc6 Nf3', 'e4 Nc6 d4 d5', 'e4 Nc6 d4 e5 d5', 'e4 Nf6 Nc3 d5 exd5', 'e4 Nf6 d3',
+  'e4 Nf6 e5 Nd5 c4 Nb6', 'e4 Nf6 e5 Nd5 d4 d6', 'e4 a6 d4', 'e4 b6 d4 Bb7 Bd3', 'e4 c5 Bc4',
+  'e4 c5 Nc3 Nc6 f4', 'e4 c5 Nc3 d6 f4', 'e4 c5 Nc3 e6', 'e4 c5 Nf3 Nc6 Bb5 g6', 'e4 c5 Nf3 Nc6 Nc3',
+  'e4 c5 Nf3 Nc6 d4 cxd4 Nxd4 Nf6 Nc3 e5', 'e4 c5 Nf3 Nc6 d4 cxd4 Nxd4 e5 Nb5',
+  'e4 c5 Nf3 Nc6 d4 cxd4 Nxd4 g6 Nc3 Bg7 Be3', 'e4 c5 Nf3 Nf6', 'e4 c5 Nf3 a6 d4 cxd4',
+  'e4 c5 Nf3 d6 Bb5+', 'e4 c5 Nf3 d6 c3 Nf6', 'e4 c5 Nf3 d6 d4 cxd4 Nxd4 Nf6 Nc3 a6 Be3',
+  'e4 c5 Nf3 d6 d4 cxd4 Nxd4 Nf6 Nc3 a6 Bg5', 'e4 c5 Nf3 d6 d4 cxd4 Nxd4 Nf6 Nc3 g6',
+  'e4 c5 Nf3 d6 d4 cxd4 Qxd4', 'e4 c5 Nf3 e6 Nc3', 'e4 c5 Nf3 e6 c3',
+  'e4 c5 Nf3 e6 d4 cxd4 Nxd4 Nc6 Nc3', 'e4 c5 Nf3 e6 d4 cxd4 Nxd4 Nf6 Nc3',
+  'e4 c5 Nf3 e6 d4 cxd4 Nxd4 a6 Nc3', 'e4 c5 Nf3 g6 d4 cxd4 Nxd4', 'e4 c5 a3', 'e4 c5 b4',
+  'e4 c5 c3 Nf6 e5 Nd5', 'e4 c5 c3 d5 exd5 Qxd5', 'e4 c5 c4', 'e4 c5 d3 Nc6', 'e4 c5 d4 cxd4 Nf3',
+  'e4 c5 d4 cxd4 Qxd4 Nc6 Qd1', 'e4 c5 d4 cxd4 c3 dxc3 Nxc3 Nc6 Nf3', 'e4 c5 f4 Nc6 Nf3',
+  'e4 c5 f4 d5', 'e4 c6 Bc4 d5', 'e4 c6 Nc3 d5 Nf3 dxe4', 'e4 c6 Nf3 d5 exd5 cxd5',
+  'e4 c6 c4 d5 cxd5 cxd5', 'e4 c6 d3 d5', 'e4 c6 d4 d5 Nc3 dxe4 Nxe4 Nf6 Nxf6+ exf6',
+  'e4 c6 d4 d5 Nd2 dxe4 Nxe4', 'e4 c6 d4 d5 e5 Bf5 Nf3', 'e4 c6 d4 d5 e5 Bf5 h4', 'e4 c6 d4 d5 e5 c5',
+  'e4 c6 d4 d5 exd5 cxd5 Bd3 Nc6', 'e4 c6 d4 d5 exd5 cxd5 Nf3 Nc6', 'e4 c6 d4 d5 exd5 cxd5 c4 Nf6 Nc3',
+  'e4 c6 d4 d5 f3', 'e4 d5 Nc3 dxe4 Nxe4', 'e4 d5 Nf3 dxe4 Ng5 Nf6', 'e4 d5 exd5 Nf6 c4 c6',
+  'e4 d5 exd5 Nf6 d4 Nxd5', 'e4 d5 exd5 Qxd5 Nc3 Qa5 d4 Nf6', 'e4 d5 exd5 Qxd5 Nc3 Qd6',
+  'e4 d5 exd5 Qxd5 Nc3 Qd8 d4 Nf6 Nf3', 'e4 d5 exd5 c6 dxc6 Nxc6', 'e4 d6 d4 Nd7',
+  'e4 d6 d4 Nf6 Nc3 c6', 'e4 d6 d4 Nf6 Nc3 g6 Nf3 Bg7', 'e4 d6 d4 e5', 'e4 d6 f4', 'e4 e5 Bc4 Bc5',
+  'e4 e5 Bc4 Nc6 Nc3', 'e4 e5 Bc4 Nf6 Nc3', 'e4 e5 Bc4 Nf6 d3 Nc6', 'e4 e5 Bc4 c6', 'e4 e5 Nc3 Bb4',
+  'e4 e5 Nc3 Bc5', 'e4 e5 Nc3 Nc6 Bc4 Bc5', 'e4 e5 Nc3 Nc6 Bc4 Nf6 d3', 'e4 e5 Nc3 Nc6 f4',
+  'e4 e5 Nc3 Nf6 Bc4', 'e4 e5 Nc3 Nf6 f4', 'e4 e5 Nc3 d6', 'e4 e5 Nf3 Bc5 Nxe5',
+  'e4 e5 Nf3 Nc6 Bb5 Bc5 O-O', 'e4 e5 Nf3 Nc6 Bb5 Nd4 Nxd4 exd4', 'e4 e5 Nf3 Nc6 Bb5 Nf6 O-O',
+  'e4 e5 Nf3 Nc6 Bb5 Nf6 d3', 'e4 e5 Nf3 Nc6 Bb5 Nge7', 'e4 e5 Nf3 Nc6 Bb5 a6 Ba4 Nf6 O-O',
+  'e4 e5 Nf3 Nc6 Bb5 a6 Ba4 b5 Bb3', 'e4 e5 Nf3 Nc6 Bb5 a6 Bxc6 dxc6', 'e4 e5 Nf3 Nc6 Bb5 d6 d4',
+  'e4 e5 Nf3 Nc6 Bb5 f5', 'e4 e5 Nf3 Nc6 Bc4 Bc5 Nc3 Nf6', 'e4 e5 Nf3 Nc6 Bc4 Bc5 O-O Nf6',
+  'e4 e5 Nf3 Nc6 Bc4 Bc5 b4 Bxb4 c3', 'e4 e5 Nf3 Nc6 Bc4 Bc5 c3 Nf6 d3',
+  'e4 e5 Nf3 Nc6 Bc4 Bc5 c3 Nf6 d4 exd4 cxd4', 'e4 e5 Nf3 Nc6 Bc4 Bc5 c3 d6 d4 exd4',
+  'e4 e5 Nf3 Nc6 Bc4 Bc5 d3 Nf6', 'e4 e5 Nf3 Nc6 Bc4 Bc5 d4', 'e4 e5 Nf3 Nc6 Bc4 Be7',
+  'e4 e5 Nf3 Nc6 Bc4 Nd4', 'e4 e5 Nf3 Nc6 Bc4 Nf6 Nc3',
+  'e4 e5 Nf3 Nc6 Bc4 Nf6 Ng5 d5 exd5 Na5 Bb5+ c6', 'e4 e5 Nf3 Nc6 Bc4 Nf6 Ng5 d5 exd5 Nxd5 Nxf7 Kxf7',
+  'e4 e5 Nf3 Nc6 Bc4 Nf6 O-O Bc5', 'e4 e5 Nf3 Nc6 Bc4 Nf6 d3 Bc5', 'e4 e5 Nf3 Nc6 Bc4 Nf6 d3 Be7',
+  'e4 e5 Nf3 Nc6 Bc4 Nf6 d3 h6', 'e4 e5 Nf3 Nc6 Bc4 Nf6 d4', 'e4 e5 Nf3 Nc6 Bc4 d6',
+  'e4 e5 Nf3 Nc6 Bc4 f5', 'e4 e5 Nf3 Nc6 Bc4 h6', 'e4 e5 Nf3 Nc6 Nc3 Bb4', 'e4 e5 Nf3 Nc6 Nc3 Nf6 Bb5',
+  'e4 e5 Nf3 Nc6 Nc3 Nf6 d4 exd4 Nxd4', 'e4 e5 Nf3 Nc6 c3 Nf6 d4', 'e4 e5 Nf3 Nc6 d3',
+  'e4 e5 Nf3 Nc6 d4 exd4 Bc4 Bc5', 'e4 e5 Nf3 Nc6 d4 exd4 Bc4 Nf6',
+  'e4 e5 Nf3 Nc6 d4 exd4 Nxd4 Bc5 Be3', 'e4 e5 Nf3 Nc6 d4 exd4 Nxd4 Bc5 Nxc6',
+  'e4 e5 Nf3 Nc6 d4 exd4 Nxd4 Nf6 Nxc6', 'e4 e5 Nf3 Nc6 d4 exd4 Nxd4 Nxd4 Qxd4 d6',
+  'e4 e5 Nf3 Nc6 d4 exd4 c3', 'e4 e5 Nf3 Nf6 Bc4 Nxe4', 'e4 e5 Nf3 Nf6 Nc3 Nc6',
+  'e4 e5 Nf3 Nf6 Nxe5 Nc6 Nxc6 dxc6 d3 Bc5', 'e4 e5 Nf3 Nf6 Nxe5 Nxe4',
+  'e4 e5 Nf3 Nf6 Nxe5 d6 Nf3 Nxe4', 'e4 e5 Nf3 Nf6 d4 exd4', 'e4 e5 Nf3 Qf6 Bc4', 'e4 e5 Nf3 d5 Nxe5',
+  'e4 e5 Nf3 d5 exd5 e4', 'e4 e5 Nf3 d6 Bc4 Be7', 'e4 e5 Nf3 d6 d4 Bg4',
+  'e4 e5 Nf3 d6 d4 exd4 Nxd4 Nf6', 'e4 e5 Nf3 f5', 'e4 e5 Qf3', 'e4 e5 Qh5 Nc6 Bc4', 'e4 e5 Qh5 Nf6',
+  'e4 e5 c3', 'e4 e5 c4', 'e4 e5 d3 Nf6', 'e4 e5 d4 d6 dxe5', 'e4 e5 d4 exd4 Nf3',
+  'e4 e5 d4 exd4 Qxd4 Nc6 Qe3', 'e4 e5 d4 exd4 c3 dxc3 Bc4 cxb2 Bxb2', 'e4 e5 f4 Nc6 Nf3',
+  'e4 e5 f4 d5 exd5', 'e4 e5 f4 exf4 Nf3 Nc6', 'e4 e5 f4 exf4 Nf3 d6', 'e4 e5 f4 exf4 Nf3 g5',
+  'e4 e6 Nc3 d5', 'e4 e6 Nf3 d5 Nc3', 'e4 e6 Nf3 d5 e5 c5', 'e4 e6 c4 d5', 'e4 e6 d3 d5',
+  'e4 e6 d4 c5', 'e4 e6 d4 d5 Nc3 Bb4', 'e4 e6 d4 d5 Nc3 Nf6 e5 Nfd7', 'e4 e6 d4 d5 Nc3 dxe4 Nxe4',
+  'e4 e6 d4 d5 Nd2 Nf6', 'e4 e6 d4 d5 e5 c5 Nf3', 'e4 e6 d4 d5 e5 c5 c3 Nc6 Nf3 Qb6',
+  'e4 e6 d4 d5 exd5 exd5 Nc3 Nf6', 'e4 e6 d4 d5 exd5 exd5 Nf3', 'e4 e6 d4 d5 exd5 exd5 c4', 'e4 e6 e5',
+  'e4 e6 f4 d5', 'e4 g6 Bc4 Bg7', 'e4 g6 Nc3 Bg7', 'e4 g6 Nf3 Bg7 d4', 'e4 g6 d4 Bg7 Nc3 d6',
+  'e4 g6 d4 Bg7 Nf3 d6', 'e4 g6 d4 Bg7 c4', 'f4 Nf6 Nf3', 'f4 d5 Nf3', 'f4 e5 fxe5', 'g3 Nf6', 'g3 c5',
+  'g3 d5 Bg2 e5', 'g3 d5 Bg2 e6', 'g3 e5', 'g3 g6'
+].forEach(function(line){
+  var prefix = '';
+  line.split(' ').forEach(function(san){
+    prefix += (prefix ? ' ' : '') + san;
+    BOOK.add(prefix);
+  });
+});
+
+/* Static exchange on the destination square. Either side can decline the
+   next capture. Legal moves exclude pins and illegal king recaptures. */
+function exchangeGain(chess, square){
+  var moves = chess.moves(), cheapest = null;
+  for (var i = 0; i < moves.length; i++){
+    var move = moves[i];
+    if (move.to !== square || !move.captured) continue;
+    if (!cheapest || PIECE_VAL[move.piece] < PIECE_VAL[cheapest.piece]) cheapest = move;
+  }
+  if (!cheapest) return 0;
+  var gain = PIECE_VAL[cheapest.captured];
+  if (cheapest.promotion) gain += PIECE_VAL[cheapest.promotion] - PIECE_VAL.p;
+  chess.applyMove(cheapest);
+  gain -= exchangeGain(chess, square);
+  chess.undo();
+  return Math.max(0, gain);
+}
+
+function isSacrifice(rec){
+  if (rec.piece === 'p' || rec.piece === 'k') return false;
+  var taken = rec.captured ? PIECE_VAL[rec.captured] : 0;
+  if (PIECE_VAL[rec.piece] - taken < 150) return false;
+  return exchangeGain(new Chess(rec.fenAfter), rec.to) - taken >= 150;
+}
+
+function gradeMove(rec, previous, position, next, inBook){
+  var sign = rec.color === 'w' ? 1 : -1;
+  var before = position.wcp * sign;
+  var after = next.wcp * sign;
+  var best = rec.uci === position.best || position.forced || after === 100000;
+
+  // Prefer scores from the same search. A deeper reply search can change the
+  // evaluation even when the player chose Stockfish's first choice.
+  if (best) after = before;
+  else if (!next.terminal && rec.uci === position.second) after = position.secondCp * sign;
+  var loss = Math.max(0, winPct(before) - winPct(after));
+  var cls = 'good';
+  if (inBook && loss <= 3) cls = 'book';
+  else if (best){
+    cls = 'best';
+    var gap = position.second ? winPct(before) - winPct(position.secondCp * sign) : 0;
+    var recapture = rec.captured && previous && previous.captured && previous.to === rec.to;
+    // Require the reply search to confirm the tactic before awarding ! or !!.
+    var confirmed = next.wcp * sign >= -100 && winPct(before) - winPct(next.wcp * sign) < 5;
+    if (!position.forced && !next.terminal && confirmed && before >= -100 && before <= 300){
+      if (gap >= 5 && isSacrifice(rec)) cls = 'brilliant';
+      else if (gap >= 12 && !recapture && (!rec.captured || rec.captured === 'p')) cls = 'great';
+    }
+  } else if (loss >= 20) cls = 'blunder';
+  else if (loss >= 10) cls = 'mistake';
+  else if (loss >= 5) cls = 'inaccuracy';
+  else if (Math.abs(before - after) <= 8 && Math.abs(before) < 500) cls = 'best';
+  return { cls: cls, loss: loss, before: before, forced: position.forced };
+}
+
+/* Linear fit to rated Lichess games (January 2025). Loss is measured in
+   percentage points. Limit outliers and shrink error rates in short games. */
+function estimateElo(grades, timeControl){
+  var count = 0, book = 0, logLoss = 0, blunders = 0, earlyLoss = 0, imbalance = 0;
+  for (var i = 0; i < grades.length; i++){
+    var grade = grades[i];
+    if (grade.cls === 'book'){ book++; continue; }
+    if (grade.forced || grade.before < -500) continue;
+    if (grade.before > 500 && grade.loss < 5) continue;
+    count++;
+    logLoss += Math.log(1 + Math.min(40, grade.loss));
+    if (grade.loss >= 20) blunders++;
+    if (i < 10) earlyLoss += Math.min(15, grade.loss);
+    imbalance += Math.min(500, Math.abs(grade.before));
+  }
+  if (count < 8) return null;
+  var sample = Math.min(45, count);
+  var weight = sample / (sample + 20);
+  var speed = timeControl ? Math.max(-1.5, Math.min(1.5, Math.log(timeControl / 300))) : 0;
+  var rating = 1718 + 15.8 * sample + 22 * book - 102 * speed
+    - 4.66 * earlyLoss - 0.55 * imbalance / count
+    - weight * (466 * logLoss + 1428 * blunders) / count;
+  return Math.max(400, Math.round(rating / 50) * 50);
+}
+
+function formatElo(elo){
+  return elo == null ? 'Elo unavailable' : '~' + elo + ' Elo';
+}
+
+function classifyAll(moves, positions, timeControl){
+  var grades = { w: [], b: [] }, classes = [];
+  var opening = moves[0].fenBefore === START_FEN ? '' : null;
+  for (var i = 0; i < moves.length; i++){
+    var rec = moves[i];
+    if (opening !== null){
+      opening += (opening ? ' ' : '') + rec.san;
+      if (!BOOK.has(opening)) opening = null;
+    }
+    var grade = gradeMove(rec, moves[i - 1], positions[i], positions[i + 1], opening !== null);
+    grades[rec.color].push(grade);
+    classes.push(grade.cls);
+  }
+  function accuracy(side){
+    if (!side.length) return null;
+    var sum = 0;
+    for (var i = 0; i < side.length; i++){
+      var acc = 103.1668 * Math.exp(-0.04354 * side[i].loss) - 3.1668;
+      sum += Math.max(0, acc);
+    }
+    return sum / side.length;
+  }
+  return {
+    version: REVIEW_VERSION,
+    evals: positions.map(function(p){ return p.wcp; }),
+    classes: classes,
+    accW: accuracy(grades.w), accB: accuracy(grades.b),
+    eloW: estimateElo(grades.w, timeControl), eloB: estimateElo(grades.b, timeControl)
+  };
+}
+
+function updateReviewProgress(k, total){
+  var pct = Math.round(k / total * 100);
+  $('reviewProgFill').style.width = pct + '%';
+  $('reviewProgText').textContent = pct + '% \u00B7 ' + k + ' of ' + total + ' positions analyzed';
+}
+
+function stopReview(message){
+  G.reviewing = null;
+  Engine.cancel();
+  $('reviewProg').classList.add('hidden');
+  $('engineIdle').textContent = message || '';
+  if (G.review) renderSummary();
+  updateReviewBtn();
+}
+
+function invalidateReview(){
+  G.review = null;
+  if (G.reviewing) stopReview();
+  $('summaryCard').classList.add('hidden');
+}
+
+function analyzeOnce(fen, position, depth, last){
+  var board = new Chess(fen);
+  var legal = board.moves().length;
+  if (!legal){
+    var score = board.inCheck() ? (board.turn === 'w' ? -100000 : 100000) : 0;
+    return Promise.resolve({ wcp: score, terminal: true });
+  }
   return new Promise(function(resolve){
     Engine.request({
-      fen: fen, depth: depth, multipv: 1, onInfo: null,
+      fen: fen, position: position, depth: depth, multipv: last || legal === 1 ? 1 : 2,
       onDone: function(sr){
-        var info = sr.infos[1] || null;
-        resolve({ wcp: info ? scoreToWhiteCp(info, sr.turn) : 0, best: sr.best });
+        var top = sr.infos[1], second = sr.infos[2];
+        if (!top || top.pv[0] !== sr.best){ resolve(null); return; }
+        var result = { wcp: scoreToWhiteCp(top, sr.turn), best: sr.best, forced: legal === 1 };
+        if (second && second.depth === top.depth && second.pv[0] !== sr.best){
+          result.second = second.pv[0];
+          result.secondCp = scoreToWhiteCp(second, sr.turn);
+        }
+        resolve(result);
       }
     });
   });
 }
 
-function isSacrifice(rec){
-  try {
-    var c = new Chess(rec.fenBefore);
-    var m = c.moveFromUci(rec.uci);
-    if (!m) return false;
-    var movedVal = PIECE_VAL[m.promotion || m.piece];
-    if (movedVal < 300 || m.piece === 'k') return false;         // ignore pawn/king "sacs"
-    var capturedVal = m.captured ? PIECE_VAL[m.captured] : 0;
-    c.applyMove(m);
-    var them = c.turn;                                            // opponent to move
-    var atk = c.attackers(them, m.to);
-    if (!atk.length) return false;
-    var minAtk = 20000;
-    for (var i = 0; i < atk.length; i++) minAtk = Math.min(minAtk, PIECE_VAL[atk[i].type]);
-    var defenders = c.attackers(m.color, m.to);
-    if (minAtk < movedVal - 50 && capturedVal < movedVal - 50) return true;  // recapture at a loss
-    if (!defenders.length && capturedVal < movedVal - 50) return true;       // left hanging
-    return false;
-  } catch (e) { return false; }
-}
-
-function classifyAll(evals, bests){
-  var classes = [], accs = { w: [], b: [] }, prevClass = null;
-  for (var i = 0; i < G.main.length; i++){
-    var rec = G.main[i], mover = rec.color;
-    var before = mover === 'w' ? evals[i] : -evals[i];       // mover's perspective
-    var after  = mover === 'w' ? evals[i + 1] : -evals[i + 1];
-    var loss = Math.max(0, before - after);                   // centipawn loss
-    var d = Math.max(0, winPct(before) - winPct(after));      // win% drop
-    var acc = Math.max(0, Math.min(100, 103.1668 * Math.exp(-0.04354 * d) - 3.1669));
-    accs[mover].push(acc);
-    var isBest = !!(bests[i] && rec.uci === bests[i]);
-    var cls;
-    if (i < 8 && loss <= 20 && Math.abs(evals[i]) < 120 && !rec.captured) cls = 'book';
-    else if (isBest){
-      if (isSacrifice(rec) && before > -150 && before < 500 && after > -100) cls = 'brilliant';
-      else if ((prevClass === 'mistake' || prevClass === 'blunder') && loss <= 15) cls = 'great';
-      else cls = 'best';
-    } else if (before < -700 && after < -700) cls = 'good';   // already lost: be lenient
-    else if (loss <= 45) cls = 'good';
-    else if (loss <= 95) cls = 'inaccuracy';
-    else if (loss <= 220) cls = 'mistake';
-    else cls = (after >= 400) ? 'mistake' : 'blunder';        // still winning big -> soften
-    classes.push(cls);
-    prevClass = cls;
-  }
-  function avg(a){ if (!a.length) return 100; var s = 0; for (var k = 0; k < a.length; k++) s += a[k]; return s / a.length; }
-  return { classes: classes, accW: avg(accs.w), accB: avg(accs.b) };
-}
-
-function updateReviewProgress(k, total){
-  var pct = total ? Math.round(k / total * 100) : 0;
-  $('reviewProgFill').style.width = pct + '%';
-  $('reviewProgText').textContent = pct + '% \u00B7 ' + k + ' of ' + total + ' moves analyzed';
-}
-
-/* Average centipawn loss for one side (capped per move) */
-function acplOf(color){
-  var sum = 0, n = 0;
-  for (var i = 0; i < G.main.length; i++){
-    if (G.main[i].color !== color) continue;
-    var before = color === 'w' ? G.review.evals[i] : -G.review.evals[i];
-    var after = color === 'w' ? G.review.evals[i + 1] : -G.review.evals[i + 1];
-    sum += Math.min(1000, Math.max(0, before - after));
-    n++;
-  }
-  return n ? sum / n : 0;
-}
-/* Rough Elo estimate from ACPL (chess.com/lichess-style heuristic) */
-function estimateElo(acpl){
-  return Math.max(250, Math.min(3200, Math.round(3100 * Math.exp(-0.01 * acpl))));
-}
-
-function runReview(){
+async function runReview(){
   if (G.reviewing || !Engine.ready || !G.main.length || (G.play && !G.play.over)) return;
-  G.reviewing = true;
+  var session = { depth: G.settings.depth };
+  G.reviewing = session;
   Engine.cancel();
   updateReviewBtn();
   $('reviewProg').classList.remove('hidden');
-  $('reviewProgFill').style.width = '0%';
   $('summaryCard').classList.add('hidden');
   $('engineIdle').classList.remove('hidden');
   $('engineIdle').textContent = 'Reviewing game\u2026';
 
-  var fens = [G.startFen];
-  for (var i = 0; i < G.main.length; i++) fens.push(G.main[i].fenAfter);
-  var evals = [], bests = [];
-  updateReviewProgress(0, fens.length);
-
-  var k = 0;
-  function step(){
-    if (k >= fens.length){
-      var res = classifyAll(evals, bests);
-      G.review = { evals: evals, classes: res.classes, accW: res.accW, accB: res.accB };
-      libCacheReview();                       // refresh the cached review on the saved library copy
-      G.reviewing = false;
-      $('reviewProg').classList.add('hidden');
-      renderSummary();
-      renderStrip();
-      renderBoard();
-      updateReviewBtn();
-      var known = knownEvalForCursor();
-      if (known !== null) updateEvalDisplays(known);
-      requestLive();
+  var positions = [], total = G.main.length + 1;
+  var start = new Chess(G.startFen).fen(), position = start;
+  updateReviewProgress(0, total);
+  for (var i = 0; i < total; i++){
+    // Preserve the history so Stockfish can see repetitions.
+    if (i) position += (i === 1 ? ' moves ' : ' ') + G.main[i - 1].uci;
+    var fen = i ? G.main[i - 1].fenAfter : start;
+    var result = await analyzeOnce(fen, position, session.depth, i === total - 1);
+    if (G.reviewing !== session) return;
+    if (!result){
+      stopReview('Missing engine score. Run Review Game again.');
       return;
     }
-    var c = new Chess(fens[k]);
-    if (c.gameOver()){
-      evals.push(c.inCheck() ? (c.turn === 'w' ? -100000 : 100000) : 0);
-      bests.push(null);
-      afterStep();
-    } else {
-      analyzeOnce(fens[k], G.settings.depth).then(function(r){
-        evals.push(r.wcp);
-        bests.push(r.best);
-        afterStep();
-      });
-    }
-    function afterStep(){
-      k++;
-      updateReviewProgress(k, fens.length);
-      step();
-    }
+    positions.push(result);
+    updateReviewProgress(i + 1, total);
   }
-  step();
+
+  G.review = classifyAll(G.main, positions, G.timeControl);
+  G.reviewing = null;
+  libCacheReview();
+  $('reviewProg').classList.add('hidden');
+  renderSummary();
+  renderStrip();
+  renderBoard();
+  updateReviewBtn();
+  var known = knownEvalForCursor();
+  if (known !== null) updateEvalDisplays(known);
+  requestLive();
 }
 
 function updateReviewBtn(){
   var b = $('reviewBtn');
-  b.disabled = G.reviewing || !G.main.length || !Engine.ready || !!(G.play && !G.play.over);
+  b.disabled = !!G.reviewing || !G.main.length || !Engine.ready || !!(G.play && !G.play.over);
   b.innerHTML = G.reviewing ? 'Reviewing\u2026' : '\u2605&nbsp; Review Game';
 }
 
@@ -1465,10 +1653,14 @@ function renderSummary(){
   var rv = G.review;
   if (!rv) return;
   $('summaryCard').classList.remove('hidden');
-  $('accW').textContent = rv.accW.toFixed(1);
-  $('accB').textContent = rv.accB.toFixed(1);
-  $('eloW').textContent = '~' + estimateElo(acplOf('w')) + ' Elo';
-  $('eloB').textContent = '~' + estimateElo(acplOf('b')) + ' Elo';
+  $('accW').textContent = rv.accW == null ? '\u2013' : rv.accW.toFixed(1);
+  $('accB').textContent = rv.accB == null ? '\u2013' : rv.accB.toFixed(1);
+  $('eloW').textContent = formatElo(rv.eloW);
+  $('eloB').textContent = formatElo(rv.eloB);
+  var notes = [];
+  if (rv.eloW != null || rv.eloB != null) notes.push('On the Lichess scale, estimates averaged about 300 points of error in testing.');
+  if (rv.eloW == null || rv.eloB == null) notes.push('Each player needs 8 decisions outside book, forced and one-sided positions for an estimate.');
+  $('eloNote').textContent = notes.join(' ');
   var rows = '<tr><td></td><td class="cnt">White</td><td class="cnt">Black</td></tr>';
   for (var o = 0; o < CLS_ORDER.length; o++){
     var c = CLS_ORDER[o], w = 0, b = 0;
@@ -1559,6 +1751,7 @@ $('depthSlider').addEventListener('input', function(){
 })();
 $('liveSwitch').addEventListener('change', function(){
   G.settings.live = this.checked;
+  if (G.reviewing) return;
   if (this.checked) requestLive();
   else { Engine.cancel(); clearArrows(); $('engineLines').innerHTML = ''; $('engineIdle').classList.remove('hidden'); $('engineIdle').textContent = 'Live analysis off'; }
 });
@@ -1580,16 +1773,16 @@ $('importBtn').addEventListener('click', function(){
 function closeImport(){ $('importModal').classList.add('hidden'); }
 $('importModal').addEventListener('click', function(e){ if (e.target === this) closeImport(); });
 
-function resetGame(fen, moves){
+function resetGame(fen, moves, timeControl){
+  invalidateReview();
   if (G.play){ G.play = null; document.body.classList.remove('playing'); $('playCard').classList.add('hidden'); }
   G.libId = null;
   G.startFen = fen;
+  G.timeControl = timeControl || null;
   G.main = moves || [];
   G.vars = [];
   G.activeVar = null;
-  G.review = null;
   G.cur = { line: 'main', idx: -1 };
-  $('summaryCard').classList.add('hidden');
   positionChanged();
 }
 
@@ -1598,7 +1791,7 @@ $('loadPgnBtn').addEventListener('click', function(){
   if (!txt){ $('importErr').textContent = 'Paste a PGN first.'; return; }
   try {
     var g = parsePgn(txt);
-    resetGame(g.startFen, g.moves);
+    resetGame(g.startFen, g.moves, g.timeControl);
     closeImport();
   } catch (err) { $('importErr').textContent = String(err.message || err); }
 });
@@ -1606,8 +1799,7 @@ $('loadFenBtn').addEventListener('click', function(){
   var txt = $('importText').value.trim();
   if (!txt){ $('importErr').textContent = 'Paste a FEN first.'; return; }
   try {
-    new Chess(txt); // validates
-    resetGame(txt.split(/\s+/).length >= 6 ? txt : new Chess(txt).fen(), []);
+    resetGame(importPosition(txt).fen(), []);
     closeImport();
   } catch (err) { $('importErr').textContent = 'Invalid FEN: ' + String(err.message || err); }
 });
@@ -1666,7 +1858,7 @@ function startPlay(color, elo){
 
 function endPlayMode(){
   if (!G.play) return;
-  Engine.cancel();
+  if (!G.reviewing) Engine.cancel();
   G.play = null;
   document.body.classList.remove('playing');
   $('playCard').classList.add('hidden');
@@ -1747,8 +1939,7 @@ function takeback(){
   G.vars = [];
   if (G.main[G.main.length - 1].color !== p.color) G.main.pop();
   if (G.main.length && G.main[G.main.length - 1].color === p.color) G.main.pop();
-  G.review = null;
-  $('summaryCard').classList.add('hidden');
+  invalidateReview();
   p.over = false;
   p.result = null;
   G.cur = { line:'main', idx: G.main.length - 1 };
@@ -1811,7 +2002,11 @@ function gameResult(){
   return '*';
 }
 function reviewComplete(){
-  return !!(G.review && G.review.classes && G.review.classes.length === G.main.length && G.main.length);
+  return currentReview(G.review, G.main.length);
+}
+function currentReview(review, length){
+  return !!(length && review && review.version === REVIEW_VERSION &&
+    review.classes && review.classes.length === length && review.evals && review.evals.length === length + 1);
 }
 function saveCurrentGame(name, tags){
   var list = libAll(), entry = null;
@@ -1824,6 +2019,7 @@ function saveCurrentGame(name, tags){
   entry.tags = tags;
   entry.result = gameResult();
   entry.startFen = G.startFen;
+  entry.timeControl = G.timeControl;
   entry.moves = G.main.map(function(r){ return r.uci; });
   entry.review = reviewComplete() ? G.review : null;   // cached review: no re-analysis on reopen
   if (libWrite(list)){ G.libId = entry.id; return true; }
@@ -1850,7 +2046,7 @@ function loadLibraryGame(id){
   if (!entry) return;
   var recs = [];
   try {
-    var chess = new Chess(entry.startFen);
+    var chess = importPosition(entry.startFen);
     for (var k = 0; k < (entry.moves || []).length; k++){
       var m = chess.moveFromUci(entry.moves[k]);
       if (!m) throw new Error('bad move');
@@ -1859,9 +2055,9 @@ function loadLibraryGame(id){
       recs.push(rec);
     }
   } catch (e) { return; }
-  resetGame(entry.startFen, recs);
+  resetGame(recs.length ? recs[0].fenBefore : chess.fen(), recs, entry.timeControl);
   G.libId = entry.id;
-  if (entry.review && entry.review.classes && entry.review.classes.length === recs.length && recs.length){
+  if (currentReview(entry.review, recs.length)){
     G.review = entry.review;                            // reuse the cached review - no re-analysis
     renderSummary();
     renderStrip();
@@ -1896,7 +2092,7 @@ function renderLibrary(){
       '<div class="meta"><div class="nm">' + escHtml(g.name || 'Untitled') + '</div>' +
       '<div class="sub">' + fmtDate(g.date) + ' \u00B7 ' + escHtml(g.result || '*') + ' \u00B7 ' +
       (function(n){ return n + (n === 1 ? ' move' : ' moves'); })(Math.ceil((g.moves || []).length / 2)) + tags + '</div></div>' +
-      (g.review ? '<span class="revch">Reviewed</span>' : '') +
+      (currentReview(g.review, (g.moves || []).length) ? '<span class="revch">Reviewed</span>' : '') +
       '<button class="del" data-id="' + g.id + '" aria-label="Delete game">&#10005;</button></div>';
   }
   box.innerHTML = html;
@@ -1983,6 +2179,7 @@ function onEngineReady(wasReady){
   if (!wasReady) requestLive();
 }
 function onEngineDown(){
+  if (G.reviewing) stopReview('Engine offline. Retry to review again.');
   if (G.play){ G.play.thinking = false; renderPlayCard(); }
   updateReviewBtn();
 }
